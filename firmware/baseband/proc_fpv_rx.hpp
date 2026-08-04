@@ -49,12 +49,13 @@ class FpvRxProcessor : public BasebandProcessor {
 
    private:
     static constexpr size_t baseband_fs = 10000000;  // proven: 10 MHz capture, centered on the channel
-    static constexpr int DECIM = 5;                  // -> fsm_fs = 2 MHz
+    static constexpr int DECIM = 2;
     static constexpr size_t fsm_fs = baseband_fs / DECIM;
 
     static constexpr int video_width = 240;
     static constexpr int video_height = 240;
     static constexpr int vsync_debounce = 180;
+    static constexpr int vblank_lines = 20;
     static constexpr int hsync_w = (int)(4.7e-6 * fsm_fs);
 
     static constexpr uint32_t ntsc_line_hz = 15734;
@@ -70,12 +71,16 @@ class FpvRxProcessor : public BasebandProcessor {
     int cfg_video_w{(int)(52.6e-6 * fsm_fs)};
     int cfg_backporch_w{(int)(4.7e-6 * fsm_fs)};
     int cfg_hsync_lo{1};
-    int cfg_hsync_hi{85};
+    int cfg_hsync_hi{212};
+    int cfg_vblank{20};
+    int cfg_decim{DECIM};
+    int cfg_lpf{4};
 
     int low_run{0};
     bool capturing{false};
     int line_pos{0};
     int disp_row{0};
+    bool half_field{false};
     int since_vsync{99999};
 
     // ---- histogram-percentile levels (proven): per-burst, outlier-robust ----

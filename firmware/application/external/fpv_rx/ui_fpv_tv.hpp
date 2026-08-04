@@ -84,6 +84,7 @@ class TVWidget : public View {
     std::function<void()> on_scan{};
     std::function<void()> on_spectrum{};
     std::function<void()> on_reset{};
+    std::function<void(uint32_t field_count, uint32_t lines)> on_diag{};
 
     TVWidget();
 
@@ -119,22 +120,22 @@ class TVWidget : public View {
     static constexpr int32_t default_sync = 0;
     static constexpr int32_t default_blk = 10;
     static constexpr int32_t default_wht = 99;
-    static constexpr int32_t default_fldw = 36;
-    static constexpr int32_t default_vidw = 105;
-    static constexpr int32_t default_bpor = 9;
+    static constexpr int32_t default_fldw = 90;
+    static constexpr int32_t default_vidw = 263;
+    static constexpr int32_t default_bpor = 23;
     static constexpr int32_t default_hslo = 1;
-    static constexpr int32_t default_hshi = 85;
+    static constexpr int32_t default_hshi = 212;
 
     NumberField field_vhold{{2 * 8, 0}, 3, {200, 320}, 1, ' '};
     NumberField field_trim{{8 * 8, 0}, 3, {-99, 99}, 1, ' '};
     NumberField field_sync{{14 * 8, 0}, 3, {-99, 99}, 1, ' '};
     NumberField field_blk{{20 * 8, 0}, 2, {1, 49}, 1, ' '};
     NumberField field_wht{{26 * 8, 0}, 3, {50, 100}, 1, ' '};
-    NumberField field_fldw{{2 * 8, 16}, 3, {5, 120}, 1, ' '};
-    NumberField field_vidw{{8 * 8, 16}, 3, {40, 160}, 1, ' '};
-    NumberField field_bpor{{14 * 8, 16}, 2, {0, 60}, 1, ' '};
-    NumberField field_hslo{{20 * 8, 16}, 2, {1, 30}, 1, ' '};
-    NumberField field_hshi{{26 * 8, 16}, 3, {10, 99}, 1, ' '};
+    NumberField field_fldw{{2 * 8, 16}, 3, {5, 250}, 1, ' '};
+    NumberField field_vidw{{8 * 8, 16}, 3, {40, 400}, 1, ' '};
+    NumberField field_bpor{{14 * 8, 16}, 2, {0, 99}, 1, ' '};
+    NumberField field_hslo{{20 * 8, 16}, 2, {1, 60}, 1, ' '};
+    NumberField field_hshi{{26 * 8, 16}, 3, {10, 400}, 1, ' '};
 
     Button btn_scan{
         {0, 32, 7 * 8, 16},
@@ -152,6 +153,7 @@ class TVWidget : public View {
 
    private:
     uint32_t stats_div{0};
+    uint32_t lines_seen{0};
 
     void update_widgets_rect();
 

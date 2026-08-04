@@ -236,7 +236,12 @@ void TVWidget::on_channel_spectrum(const ChannelSpectrum& spectrum) {
     tv_view.on_channel_spectrum(spectrum);
     sampling_rate = spectrum.sampling_rate;
 
-    (void)stats_div;
+    lines_seen++;
+    if (++stats_div >= 64) {
+        stats_div = 0;
+        if (on_diag)
+            on_diag((uint32_t)spectrum.channel_filter_transition, lines_seen);
+    }
 }
 
 void TVWidget::on_audio_spectrum() {
