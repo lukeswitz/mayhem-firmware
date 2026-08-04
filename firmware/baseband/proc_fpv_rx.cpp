@@ -224,6 +224,7 @@ void FpvRxProcessor::decode_burst() {
     const int32_t meanI = sumI / (int32_t)burst_samples;
     const int32_t meanQ = sumQ / (int32_t)burst_samples;
 
+    int16_t* const demod = reinterpret_cast<int16_t*>(burst);
     uint16_t hist[256] = {0};
     int total = 0;
     {
@@ -244,13 +245,14 @@ void FpvRxProcessor::decode_burst() {
                 acc += tap[q];
             a += acc / cfg_lpf;
             if (++dc >= cfg_decim) {
-                int b = (a / cfg_decim + 32768) >> 8;
+                const int32_t v = a / cfg_decim;
+                int b = (v + 32768) >> 8;
                 if (b < 0)
                     b = 0;
                 else if (b > 255)
                     b = 255;
                 hist[b]++;
-                total++;
+                demod[total++] = (int16_t)__SSAT(v, 16);
                 a = 0;
                 dc = 0;
             }
@@ -270,30 +272,8 @@ void FpvRxProcessor::decode_burst() {
     capturing = false;
     line_pos = 0;
 
-    {
-        int32_t prevI = 0, prevQ = 0, a = 0, tap[5] = {0, 0, 0, 0, 0};
-        int dc = 0;
-        for (size_t k = 0; k < burst_samples; k++) {
-            const int32_t I = (int8_t)burst[2 * k] - meanI;
-            const int32_t Q = (int8_t)burst[2 * k + 1] - meanQ;
-            const int32_t re = I * prevI + Q * prevQ;
-            const int32_t im = Q * prevI - I * prevQ;
-            prevI = I;
-            prevQ = Q;
-            for (int q = 4; q > 0; q--)
-                tap[q] = tap[q - 1];
-            tap[0] = fpv_atan2(__SSAT(im, 16), __SSAT(re, 16));
-            int32_t acc = 0;
-            for (int q = 0; q < cfg_lpf; q++)
-                acc += tap[q];
-            a += acc / cfg_lpf;
-            if (++dc >= cfg_decim) {
-                process_sample(a / cfg_decim);
-                a = 0;
-                dc = 0;
-            }
-        }
-    }
+    for (int j = 0; j < total; j++)
+        process_sample(demod[j]);
 }
 
 void FpvRxProcessor::execute(const buffer_c8_t& buffer) {
