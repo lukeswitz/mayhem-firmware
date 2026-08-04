@@ -94,14 +94,11 @@ static volatile uint32_t* const scb_demcr = reinterpret_cast<uint32_t*>(0xE000ED
 }  // namespace
 
 void FpvRxProcessor::emit_line(int row) {
-    const int r = row - cfg_vblank;
-    if (r < 0)
-        return;
     if (!streaming || fifo.is_full())
         return;
     ChannelSpectrum spec;
     spec.sampling_rate = baseband_fs;
-    spec.channel_filter_low_frequency = r;
+    spec.channel_filter_low_frequency = row;
     spec.channel_filter_high_frequency = (int32_t)peak_permille;
     spec.channel_filter_transition = (int32_t)field_count;
     for (int i = 0; i < video_width; i++)
@@ -116,22 +113,6 @@ void FpvRxProcessor::process_sample(int32_t s) {
     int32_t wr = lvl_white - lvl_black;
     if (wr < 1)
         wr = 1;
-
-    if (s < lvl_sync_th) {
-        low_run++;
-        if (low_run > cfg_field_w && since_vsync > vsync_debounce) {
-            capturing = false;
-            disp_row = 0;
-            since_vsync = 0;
-            field_count++;
-        }
-    } else {
-        if (!capturing && low_run >= cfg_hsync_lo && low_run <= cfg_hsync_hi) {
-            capturing = true;
-            line_pos = -cfg_backporch_w;
-        }
-        low_run = 0;
-    }
 
     if (capturing) {
         if (line_pos >= 0) {
@@ -150,17 +131,30 @@ void FpvRxProcessor::process_sample(int32_t s) {
             emit_line(disp_row);
             advance_row();
         }
+    } else {
+        if (s < lvl_sync_th) {
+            low_run++;
+        } else {
+            if (low_run > cfg_field_w) {
+                if (since_vsync > vsync_debounce) {
+                    disp_row = 0;
+                    since_vsync = 0;
+                    field_count++;
+                }
+            } else if (low_run >= cfg_hsync_lo && low_run <= cfg_hsync_hi) {
+                capturing = true;
+                line_pos = -cfg_backporch_w;
+            }
+            low_run = 0;
+        }
     }
 }
 
 void FpvRxProcessor::advance_row() {
-    if (++disp_row >= cfg_field_lines + (half_field ? 1 : 0)) {
+    if (++disp_row >= cfg_field_lines)
         disp_row = 0;
-        half_field = !half_field;
-    }
     if (since_vsync < 99999)
         since_vsync++;
-    rows_this_cycle++;
 }
 
 void FpvRxProcessor::apply_cfg(int idx, int val) {
@@ -195,15 +189,6 @@ void FpvRxProcessor::apply_cfg(int idx, int val) {
         case 9:
             cfg_hsync_hi = val;
             break;
-        case 11:
-            cfg_vblank = val;
-            break;
-        case 12:
-            if (val >= 1 && val <= 5) cfg_decim = val;
-            break;
-        case 13:
-            if (val >= 1 && val <= 5) cfg_lpf = val;
-            break;
         case 10:
             scan_mode = (val != 0);
             burst_pos = 0;  // restart video capture cleanly when leaving scan
@@ -224,11 +209,10 @@ void FpvRxProcessor::decode_burst() {
     const int32_t meanI = sumI / (int32_t)burst_samples;
     const int32_t meanQ = sumQ / (int32_t)burst_samples;
 
-    int16_t* const demod = reinterpret_cast<int16_t*>(burst);
     uint16_t hist[256] = {0};
     int total = 0;
     {
-        int32_t prevI = 0, prevQ = 0, a = 0, tap[5] = {0, 0, 0, 0, 0};
+        int32_t prevI = 0, prevQ = 0, a = 0, t0 = 0, t1 = 0, t2 = 0, t3 = 0, t4 = 0;
         int dc = 0;
         for (size_t k = 0; k < burst_samples; k++) {
             const int32_t I = (int8_t)burst[2 * k] - meanI;
@@ -237,22 +221,20 @@ void FpvRxProcessor::decode_burst() {
             const int32_t im = Q * prevI - I * prevQ;
             prevI = I;
             prevQ = Q;
-            for (int q = 4; q > 0; q--)
-                tap[q] = tap[q - 1];
-            tap[0] = fpv_atan2(__SSAT(im, 16), __SSAT(re, 16));
-            int32_t acc = 0;
-            for (int q = 0; q < cfg_lpf; q++)
-                acc += tap[q];
-            a += acc / cfg_lpf;
-            if (++dc >= cfg_decim) {
-                const int32_t v = a / cfg_decim;
-                int b = (v + 32768) >> 8;
+            t0 = t1;
+            t1 = t2;
+            t2 = t3;
+            t3 = t4;
+            t4 = fpv_atan2(__SSAT(im, 16), __SSAT(re, 16));
+            a += (t0 + t1 + t2 + t3 + t4) / 5;
+            if (++dc >= DECIM) {
+                int b = (a / DECIM + 32768) >> 8;
                 if (b < 0)
                     b = 0;
                 else if (b > 255)
                     b = 255;
                 hist[b]++;
-                demod[total++] = (int16_t)__SSAT(v, 16);
+                total++;
                 a = 0;
                 dc = 0;
             }
@@ -272,8 +254,29 @@ void FpvRxProcessor::decode_burst() {
     capturing = false;
     line_pos = 0;
 
-    for (int j = 0; j < total; j++)
-        process_sample(demod[j]);
+    {
+        int32_t prevI = 0, prevQ = 0, a = 0, t0 = 0, t1 = 0, t2 = 0, t3 = 0, t4 = 0;
+        int dc = 0;
+        for (size_t k = 0; k < burst_samples; k++) {
+            const int32_t I = (int8_t)burst[2 * k] - meanI;
+            const int32_t Q = (int8_t)burst[2 * k + 1] - meanQ;
+            const int32_t re = I * prevI + Q * prevQ;
+            const int32_t im = Q * prevI - I * prevQ;
+            prevI = I;
+            prevQ = Q;
+            t0 = t1;
+            t1 = t2;
+            t2 = t3;
+            t3 = t4;
+            t4 = fpv_atan2(__SSAT(im, 16), __SSAT(re, 16));
+            a += (t0 + t1 + t2 + t3 + t4) / 5;
+            if (++dc >= DECIM) {
+                process_sample(a / DECIM);
+                a = 0;
+                dc = 0;
+            }
+        }
+    }
 }
 
 void FpvRxProcessor::execute(const buffer_c8_t& buffer) {
@@ -307,23 +310,17 @@ void FpvRxProcessor::execute(const buffer_c8_t& buffer) {
 
     // CAPTURE: append raw c8 IQ to the burst (memcpy keeps up at 10 MHz).
     if (burst_pos < burst_samples) {
-        if (burst_pos == 0) {
-            cycle_t0 = *dwt_cyccnt;
-            rows_this_cycle = 0;
-        }
         const size_t n = buffer.count;
         const size_t room = burst_samples - burst_pos;
         const size_t take = n < room ? n : room;
         memcpy(&burst[burst_pos * 2], buffer.p, take * 2);
         burst_pos += take;
     }
-    // Row pointer slaved to DWT over the whole capture+decode cycle, not just the decode gap.
+    // Full burst -> decode offline -> restart capture.
     if (burst_pos >= burst_samples) {
+        const uint32_t t0 = *dwt_cyccnt;
         decode_burst();
-        const uint32_t elapsed = (*dwt_cyccnt - cycle_t0) + cyc_residual;
-        const int elapsed_rows = (int)(elapsed / cyc_per_line) + cfg_gap_trim;
-        cyc_residual = elapsed % cyc_per_line;
-        int adv = elapsed_rows - rows_this_cycle;
+        int adv = (int)((*dwt_cyccnt - t0) / cyc_per_line) + cfg_gap_trim;
         if (adv < 0) adv = 0;
         for (int i = 0; i < adv; i++)
             advance_row();
