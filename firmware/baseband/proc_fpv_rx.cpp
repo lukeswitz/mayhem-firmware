@@ -155,6 +155,7 @@ void FpvRxProcessor::advance_row() {
         disp_row = 0;
     if (since_vsync < 99999)
         since_vsync++;
+    rows_this_cycle++;
 }
 
 void FpvRxProcessor::apply_cfg(int idx, int val) {
@@ -310,17 +311,23 @@ void FpvRxProcessor::execute(const buffer_c8_t& buffer) {
 
     // CAPTURE: append raw c8 IQ to the burst (memcpy keeps up at 10 MHz).
     if (burst_pos < burst_samples) {
+        if (burst_pos == 0) {
+            cycle_t0 = *dwt_cyccnt;
+            rows_this_cycle = 0;
+        }
         const size_t n = buffer.count;
         const size_t room = burst_samples - burst_pos;
         const size_t take = n < room ? n : room;
         memcpy(&burst[burst_pos * 2], buffer.p, take * 2);
         burst_pos += take;
     }
-    // Full burst -> decode offline -> restart capture.
+    // Row pointer slaved to DWT over the whole capture+decode cycle, not just the decode gap.
     if (burst_pos >= burst_samples) {
-        const uint32_t t0 = *dwt_cyccnt;
         decode_burst();
-        int adv = (int)((*dwt_cyccnt - t0) / cyc_per_line) + cfg_gap_trim;
+        const uint32_t elapsed = (*dwt_cyccnt - cycle_t0) + cyc_residual;
+        const int elapsed_rows = (int)(elapsed / cyc_per_line) + cfg_gap_trim;
+        cyc_residual = elapsed % cyc_per_line;
+        int adv = elapsed_rows - rows_this_cycle;
         if (adv < 0) adv = 0;
         for (int i = 0; i < adv; i++)
             advance_row();

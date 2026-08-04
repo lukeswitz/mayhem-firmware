@@ -57,13 +57,14 @@ class FpvRxProcessor : public BasebandProcessor {
     static constexpr int vsync_debounce = 180;
     static constexpr int hsync_w = (int)(4.7e-6 * fsm_fs);
 
-    static constexpr uint32_t line_bb = baseband_fs / 15734;
-    static constexpr uint32_t cyc_per_line = (200000000u / baseband_fs) * line_bb;
+    static constexpr uint32_t ntsc_line_hz = 15734;
+    static constexpr uint32_t line_bb = baseband_fs / ntsc_line_hz;
+    static constexpr uint32_t cyc_per_line = 200000000u / ntsc_line_hz;
 
     int cfg_field_lines{262};
     int cfg_gap_trim{0};
     int cfg_sync_th_bias{0};
-    int cfg_black_pct{25};
+    int cfg_black_pct{10};
     int cfg_white_pct{99};
     int cfg_field_w{(int)(18e-6 * fsm_fs)};
     int cfg_video_w{(int)(52.6e-6 * fsm_fs)};
@@ -89,6 +90,9 @@ class FpvRxProcessor : public BasebandProcessor {
     static constexpr size_t burst_samples = 24576;
     uint8_t burst[burst_samples * 2]{};
     size_t burst_pos{0};
+    uint32_t cycle_t0{0};
+    uint32_t cyc_residual{0};
+    int rows_this_cycle{0};
 
     // Decoded lines -> M0 painter.
     static constexpr size_t fifo_k = 6;  // 64 slots

@@ -99,6 +99,17 @@ FpvRxView::FpvRxView(
             stop_scan();
     };
 
+    tv.on_reset = [this]() {
+        if (spectrum_active_) stop_spectrum();
+        if (scan_state_ != ScanState::Idle) stop_scan();
+        receiver_model.set_rf_amp(false);
+        receiver_model.set_lna(40);
+        receiver_model.set_vga(34);
+        field_frequency.set_step(25000);
+        tune_channel(cur_band_, cur_ch_);
+        update_chan_info();
+    };
+
     tv.on_spectrum = [this]() {
         if (!spectrum_active_) {
             if (scan_state_ != ScanState::Idle) stop_scan();
@@ -472,6 +483,16 @@ void FpvRxView::draw_spectrum_bars() {
 
     display.fill_rectangle({{0, bar_area_y}, {240, static_cast<ui::Dim>(bar_area_h + 20)}}, Color::black());
 
+    uint8_t peak_b = 0, peak_c = 0;
+    int16_t peak_db = -127;
+    for (uint8_t b = 0; b < FPV_NUM_BANDS; b++)
+        for (uint8_t c = 0; c < FPV_CHANNELS_PER_BAND; c++)
+            if (channel_power_[b][c] > peak_db) {
+                peak_db = channel_power_[b][c];
+                peak_b = b;
+                peak_c = c;
+            }
+
     for (uint8_t b = 0; b < FPV_NUM_BANDS; b++) {
         int16_t group_x = static_cast<int16_t>(b * 48);
 
@@ -497,7 +518,29 @@ void FpvRxView::draw_spectrum_bars() {
             int16_t sep_x = static_cast<int16_t>(group_x + 48 - 1);
             display.draw_line({sep_x, bar_area_y}, {sep_x, static_cast<int16_t>(bar_area_y + bar_area_h)}, Color::dark_grey());
         }
+
+        Painter painter;
+        const auto label_fg = ui::Theme::getInstance()->fg_light->foreground;
+        const int16_t digit_y = static_cast<int16_t>(bar_area_y + bar_area_h + 2);
+        const int16_t band_y = static_cast<int16_t>(digit_y + 9);
+
+        for (uint8_t c = 0; c < FPV_CHANNELS_PER_BAND; c++) {
+            const char digit_str[2] = {static_cast<char>('1' + c), 0};
+            painter.draw_string({static_cast<int16_t>(group_x + c * 6), digit_y},
+                                ui::font::fixed_5x8, label_fg, Color::black(), digit_str);
+        }
+
+        const char band_str[2] = {band_labels[b], 0};
+        painter.draw_string({static_cast<int16_t>(group_x + 21), band_y},
+                            ui::font::fixed_5x8, Color::yellow(), Color::black(), band_str);
     }
+
+    char peak_buf[24];
+    std::snprintf(peak_buf, sizeof(peak_buf), "peak %c%d %ld MHz",
+                  band_labels[peak_b],
+                  static_cast<int>(peak_c + 1),
+                  static_cast<long>(fpv_frequencies[peak_b][peak_c] / 1000000LL));
+    text_chan_info.set(peak_buf);
 }
 
 void FpvRxView::remove_options_widget() {

@@ -123,23 +123,28 @@ TVWidget::TVWidget() {
                   &field_hslo,
                   &field_hshi,
                   &btn_scan,
-                  &btn_spectrum});
+                  &btn_spectrum,
+                  &btn_reset});
     btn_scan.on_select = [this](Button&) {
         if (on_scan) on_scan();
     };
     btn_spectrum.on_select = [this](Button&) {
         if (on_spectrum) on_spectrum();
     };
-    field_vhold.set_value(262);
-    field_trim.set_value(0);
-    field_sync.set_value(0);
-    field_blk.set_value(25);
-    field_wht.set_value(99);
-    field_fldw.set_value(36);
-    field_vidw.set_value(105);
-    field_bpor.set_value(9);
-    field_hslo.set_value(1);
-    field_hshi.set_value(85);
+    btn_reset.on_select = [this](Button&) {
+        reset_defaults();
+        if (on_reset) on_reset();
+    };
+    field_vhold.set_value(default_vhold);
+    field_trim.set_value(default_trim);
+    field_sync.set_value(default_sync);
+    field_blk.set_value(default_blk);
+    field_wht.set_value(default_wht);
+    field_fldw.set_value(default_fldw);
+    field_vidw.set_value(default_vidw);
+    field_bpor.set_value(default_bpor);
+    field_hslo.set_value(default_hslo);
+    field_hshi.set_value(default_hshi);
     auto cb = [this](int32_t) { this->send_config(); };
     field_vhold.on_change = cb;
     field_trim.on_change = cb;
@@ -151,6 +156,20 @@ TVWidget::TVWidget() {
     field_bpor.on_change = cb;
     field_hslo.on_change = cb;
     field_hshi.on_change = cb;
+}
+
+void TVWidget::reset_defaults() {
+    field_vhold.set_value(default_vhold);
+    field_trim.set_value(default_trim);
+    field_sync.set_value(default_sync);
+    field_blk.set_value(default_blk);
+    field_wht.set_value(default_wht);
+    field_fldw.set_value(default_fldw);
+    field_vidw.set_value(default_vidw);
+    field_bpor.set_value(default_bpor);
+    field_hslo.set_value(default_hslo);
+    field_hshi.set_value(default_hshi);
+    send_config();
 }
 
 void TVWidget::send_config() {

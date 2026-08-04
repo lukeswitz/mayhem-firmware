@@ -83,6 +83,7 @@ class TVWidget : public View {
     std::function<void(int32_t offset)> on_select{};
     std::function<void()> on_scan{};
     std::function<void()> on_spectrum{};
+    std::function<void()> on_reset{};
 
     TVWidget();
 
@@ -113,6 +114,17 @@ class TVWidget : public View {
         {{18 * 8, 16}, "HL", Color::white()},
         {{24 * 8, 16}, "HH", Color::white()}};
 
+    static constexpr int32_t default_vhold = 262;
+    static constexpr int32_t default_trim = 0;
+    static constexpr int32_t default_sync = 0;
+    static constexpr int32_t default_blk = 10;
+    static constexpr int32_t default_wht = 99;
+    static constexpr int32_t default_fldw = 36;
+    static constexpr int32_t default_vidw = 105;
+    static constexpr int32_t default_bpor = 9;
+    static constexpr int32_t default_hslo = 1;
+    static constexpr int32_t default_hshi = 85;
+
     NumberField field_vhold{{2 * 8, 0}, 3, {200, 320}, 1, ' '};
     NumberField field_trim{{8 * 8, 0}, 3, {-99, 99}, 1, ' '};
     NumberField field_sync{{14 * 8, 0}, 3, {-99, 99}, 1, ' '};
@@ -125,12 +137,18 @@ class TVWidget : public View {
     NumberField field_hshi{{26 * 8, 16}, 3, {10, 99}, 1, ' '};
 
     Button btn_scan{
-        {0, 32, 14 * 8, 16},
+        {0, 32, 7 * 8, 16},
         "SCAN"};
 
     Button btn_spectrum{
-        {15 * 8, 32, 12 * 8, 16},
+        {8 * 8, 32, 10 * 8, 16},
         "Spectrum"};
+
+    Button btn_reset{
+        {19 * 8, 32, 6 * 8, 16},
+        "Reset"};
+
+    void reset_defaults();
 
    private:
     uint32_t stats_div{0};
