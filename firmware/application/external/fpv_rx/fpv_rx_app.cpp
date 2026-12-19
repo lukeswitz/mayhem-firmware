@@ -55,7 +55,10 @@ FpvRxView::FpvRxView(
                   &label_ch,
                   &field_ch,
                   &text_chan_info,
-                  &tv});
+                  &tv,
+                  &spectrum_bars});
+
+    spectrum_bars.hidden(true);
 
     field_frequency.on_show_options = [this]() {
         this->on_show_options_frequency();
@@ -436,6 +439,7 @@ void FpvRxView::start_spectrum() {
     baseband::set_sstvrx_phase_slant(FPV_CFG_SCAN_MODE, 1);
     receiver_model.set_target_frequency(fpv_frequencies[0][0]);
 
+    spectrum_bars.hidden(false);
     tv.btn_spectrum.set_text("STOP");
     text_chan_info.set("Spectrum sweep...");
 }
@@ -443,9 +447,11 @@ void FpvRxView::start_spectrum() {
 void FpvRxView::stop_spectrum() {
     spectrum_active_ = false;
     baseband::set_sstvrx_phase_slant(FPV_CFG_SCAN_MODE, 0);  // resume video decode
+    spectrum_bars.hidden(true);
     tv.btn_spectrum.set_text("Spectrum");
     tune_channel(cur_band_, cur_ch_);
     update_chan_info();
+    set_dirty();  // repaint the video area the bars were covering
 }
 
 void FpvRxView::spec_step() {
@@ -456,32 +462,14 @@ void FpvRxView::spec_step() {
         if (spec_scan_band_ >= FPV_NUM_BANDS) {
             spec_scan_band_ = 0;
             spec_sweep_done_ = true;
-            draw_spectrum_bars();
+            publish_spectrum();
         }
     }
     receiver_model.set_target_frequency(fpv_frequencies[spec_scan_band_][spec_scan_ch_]);
 }
 
-void FpvRxView::draw_spectrum_bars() {
+void FpvRxView::publish_spectrum() {
     if (!spec_sweep_done_) return;
-
-    auto& display = portapack::display;
-
-    const int16_t bar_area_y = header_height + 48 + 16;
-    const int16_t bar_area_h = 320 - bar_area_y - 20;
-
-    // Auto-range to the measured powers so the strongest channel is full height and
-    // weak channels are short, regardless of the absolute dB scale.
-    int16_t db_floor = 127, db_ceil = -127;
-    for (uint8_t b = 0; b < FPV_NUM_BANDS; b++)
-        for (uint8_t c = 0; c < FPV_CHANNELS_PER_BAND; c++) {
-            const int16_t p = channel_power_[b][c];
-            if (p < db_floor) db_floor = p;
-            if (p > db_ceil) db_ceil = p;
-        }
-    if (db_ceil - db_floor < 6) db_ceil = static_cast<int16_t>(db_floor + 6);
-
-    display.fill_rectangle({{0, bar_area_y}, {240, static_cast<ui::Dim>(bar_area_h + 20)}}, Color::black());
 
     uint8_t peak_b = 0, peak_c = 0;
     int16_t peak_db = -127;
@@ -493,12 +481,49 @@ void FpvRxView::draw_spectrum_bars() {
                 peak_c = c;
             }
 
+    char peak_buf[24];
+    std::snprintf(peak_buf, sizeof(peak_buf), "peak %c%d %ld MHz",
+                  band_labels[peak_b],
+                  static_cast<int>(peak_c + 1),
+                  static_cast<long>(fpv_frequencies[peak_b][peak_c] / 1000000LL));
+    text_chan_info.set(peak_buf);
+
+    // Hand the measured powers to the widget; it only marks itself dirty and the
+    // framework's paint pump calls SpectrumBars::paint() with a clipped Painter.
+    spectrum_bars.update(channel_power_, cur_band_, cur_ch_);
+}
+
+void SpectrumBars::paint(Painter& painter) {
+    const auto r = screen_rect();
+    const int16_t area_x = r.left();
+    const int16_t area_y = r.top();
+    const int16_t bar_area_h = static_cast<int16_t>(r.height() - 20);
+
+    painter.fill_rectangle(r, Color::black());
+
+    if (!have_data_) return;
+
+    // Auto-range to the measured powers so the strongest channel is full height and
+    // weak channels are short, regardless of the absolute dB scale.
+    int16_t db_floor = 127, db_ceil = -127;
+    for (uint8_t b = 0; b < FPV_NUM_BANDS; b++)
+        for (uint8_t c = 0; c < FPV_CHANNELS_PER_BAND; c++) {
+            const int16_t p = powers_[b][c];
+            if (p < db_floor) db_floor = p;
+            if (p > db_ceil) db_ceil = p;
+        }
+    if (db_ceil - db_floor < 6) db_ceil = static_cast<int16_t>(db_floor + 6);
+
+    const auto label_fg = ui::Theme::getInstance()->fg_light->foreground;
+    const int16_t digit_y = static_cast<int16_t>(area_y + bar_area_h + 2);
+    const int16_t band_y = static_cast<int16_t>(digit_y + 9);
+
     for (uint8_t b = 0; b < FPV_NUM_BANDS; b++) {
-        int16_t group_x = static_cast<int16_t>(b * 48);
+        int16_t group_x = static_cast<int16_t>(area_x + b * 48);
 
         for (uint8_t c = 0; c < FPV_CHANNELS_PER_BAND; c++) {
-            int16_t x = group_x + static_cast<int16_t>(c * 6);
-            int16_t db = channel_power_[b][c];
+            int16_t x = static_cast<int16_t>(group_x + c * 6);
+            int16_t db = powers_[b][c];
             if (db < db_floor) db = db_floor;
             if (db > db_ceil) db = db_ceil;
 
@@ -507,22 +532,17 @@ void FpvRxView::draw_spectrum_bars() {
             if (h < 1) h = 1;
 
             auto color = Color::green();
-            if (b == cur_band_ && c == cur_ch_) color = Color::yellow();
+            if (b == cur_b_ && c == cur_c_) color = Color::yellow();
 
-            display.fill_rectangle({{x, static_cast<int16_t>(bar_area_y + bar_area_h - h)},
+            painter.fill_rectangle({{x, static_cast<int16_t>(area_y + bar_area_h - h)},
                                     {5, static_cast<ui::Dim>(h)}},
                                    color);
         }
 
         if (b < FPV_NUM_BANDS - 1) {
             int16_t sep_x = static_cast<int16_t>(group_x + 48 - 1);
-            display.draw_line({sep_x, bar_area_y}, {sep_x, static_cast<int16_t>(bar_area_y + bar_area_h)}, Color::dark_grey());
+            painter.draw_vline({sep_x, area_y}, bar_area_h, Color::dark_grey());
         }
-
-        Painter painter;
-        const auto label_fg = ui::Theme::getInstance()->fg_light->foreground;
-        const int16_t digit_y = static_cast<int16_t>(bar_area_y + bar_area_h + 2);
-        const int16_t band_y = static_cast<int16_t>(digit_y + 9);
 
         for (uint8_t c = 0; c < FPV_CHANNELS_PER_BAND; c++) {
             const char digit_str[2] = {static_cast<char>('1' + c), 0};
@@ -534,13 +554,6 @@ void FpvRxView::draw_spectrum_bars() {
         painter.draw_string({static_cast<int16_t>(group_x + 21), band_y},
                             ui::font::fixed_5x8, Color::yellow(), Color::black(), band_str);
     }
-
-    char peak_buf[24];
-    std::snprintf(peak_buf, sizeof(peak_buf), "peak %c%d %ld MHz",
-                  band_labels[peak_b],
-                  static_cast<int>(peak_c + 1),
-                  static_cast<long>(fpv_frequencies[peak_b][peak_c] / 1000000LL));
-    text_chan_info.set(peak_buf);
 }
 
 void FpvRxView::remove_options_widget() {

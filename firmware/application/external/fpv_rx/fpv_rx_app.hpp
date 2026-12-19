@@ -66,6 +66,36 @@ static constexpr int64_t fpv_frequencies[FPV_NUM_BANDS][FPV_CHANNELS_PER_BAND] =
 
 static constexpr char band_labels[] = {'A', 'B', 'E', 'F', 'R'};
 
+// Channel-power spectrum, drawn the repo-idiomatic way: data is pushed in from the
+// statistics handler via update() (which only marks the widget dirty), and all
+// rendering happens later in paint(), called by the framework's paint pump with a
+// clipped Painter. No direct portapack::display writes from a message handler.
+class SpectrumBars : public Widget {
+   public:
+    explicit SpectrumBars(Rect parent_rect)
+        : Widget{parent_rect} {}
+
+    void paint(Painter& painter) override;
+
+    void update(const int16_t (&powers)[FPV_NUM_BANDS][FPV_CHANNELS_PER_BAND],
+                uint8_t cur_b,
+                uint8_t cur_c) {
+        for (uint8_t b = 0; b < FPV_NUM_BANDS; b++)
+            for (uint8_t c = 0; c < FPV_CHANNELS_PER_BAND; c++)
+                powers_[b][c] = powers[b][c];
+        cur_b_ = cur_b;
+        cur_c_ = cur_c;
+        have_data_ = true;
+        set_dirty();
+    }
+
+   private:
+    int16_t powers_[FPV_NUM_BANDS][FPV_CHANNELS_PER_BAND]{};
+    uint8_t cur_b_{0};
+    uint8_t cur_c_{0};
+    bool have_data_{false};
+};
+
 class FpvRxView : public View {
    public:
     FpvRxView(NavigationView& nav);
@@ -182,6 +212,10 @@ class FpvRxView : public View {
 
     tv::TVWidget tv{};
 
+    SpectrumBars spectrum_bars{
+        {0, header_height + 48 + 16, screen_width,
+         static_cast<ui::Dim>(screen_height - (header_height + 48 + 16))}};
+
     void tune_channel(uint8_t band, uint8_t ch);
     void update_chan_info();
     void on_channel_changed();
@@ -200,7 +234,7 @@ class FpvRxView : public View {
     void start_spectrum();
     void stop_spectrum();
     void spec_step();
-    void draw_spectrum_bars();
+    void publish_spectrum();
 
     void on_baseband_bandwidth_changed(uint32_t bandwidth_hz);
     void on_modulation_changed(const ReceiverModel::Mode modulation);
