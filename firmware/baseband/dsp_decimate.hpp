@@ -88,8 +88,8 @@ class FIR64AndDecimateBy2Real {
         const buffer_s16_t& dst);
 
    private:
-    std::array<int16_t, taps_count + 2> z{};
-    std::array<int16_t, taps_count> taps{};
+    alignas(4) std::array<int16_t, taps_count + 2> z{};
+    alignas(4) std::array<int16_t, taps_count> taps{};
 };
 
 class FIRC8xR16x24FS4Decim4 {
@@ -152,6 +152,28 @@ class FIRC16xR16x16Decim2 {
    public:
     static constexpr size_t taps_count = 16;
     static constexpr size_t decimation_factor = 2;
+
+    using sample_t = complex16_t;
+    using tap_t = int16_t;
+
+    void configure(
+        const std::array<tap_t, taps_count>& taps,
+        const int32_t scale = c16_to_c32_sat_scalar);
+
+    buffer_c16_t execute(
+        const buffer_c16_t& src,
+        const buffer_c16_t& dst);
+
+   private:
+    std::array<vec2_s16, taps_count - decimation_factor> z_{};
+    std::array<tap_t, taps_count> taps_{};
+    int32_t output_scale = 0;
+};
+
+class FIRC16xR16x32Decim4 {
+   public:
+    static constexpr size_t taps_count = 32;
+    static constexpr size_t decimation_factor = 4;
 
     using sample_t = complex16_t;
     using tap_t = int16_t;

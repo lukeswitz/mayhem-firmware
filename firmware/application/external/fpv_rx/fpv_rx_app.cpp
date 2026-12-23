@@ -185,7 +185,7 @@ void FpvRxView::start_video_mode() {
     audio::output::mute();
     baseband::shutdown();
     chThdSleepMilliseconds(100);
-    baseband::run_prepared_image(portapack::memory::map::m4_code.base());
+    baseband::run_image(portapack::spi_flash::image_tag_fpv_rx);
 
     receiver_model.set_modulation(ReceiverModel::Mode::WidebandFMAudio);
     receiver_model.set_sampling_rate(10000000);
@@ -624,7 +624,7 @@ void FpvRxView::update_modulation(const ReceiverModel::Mode modulation) {
 
     baseband::shutdown();
 
-    baseband::run_prepared_image(portapack::memory::map::m4_code.base());
+    baseband::run_image(portapack::spi_flash::image_tag_fpv_rx);
 
     receiver_model.set_modulation(modulation);
     receiver_model.set_sampling_rate(10000000);

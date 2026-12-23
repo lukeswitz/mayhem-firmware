@@ -133,7 +133,7 @@ struct AircraftRecentEntry {
             frame_pos_odd = frame;
 
         if (!frame_pos_even.empty() && !frame_pos_odd.empty()) {
-            if (abs(frame_pos_even.get_rx_timestamp() - frame_pos_odd.get_rx_timestamp()) < O_E_FRAME_TIMEOUT)
+            if (abs((int64_t)(frame_pos_even.get_rx_timestamp()) - (int64_t)(frame_pos_odd.get_rx_timestamp())) < O_E_FRAME_TIMEOUT)
                 pos = decode_frame_pos(frame_pos_even, frame_pos_odd);
         }
     }
@@ -283,6 +283,8 @@ class ADSBRxDetailsView : public View {
     void focus() override;
     void update(const AircraftRecentEntry& entry);
 
+    void write_log(const AircraftRecentEntry& entry);
+
     void get_altitude_color(int32_t alt_ft, uint8_t* r, uint8_t* g, uint8_t* b);
     /* Calls forwarded to map view if shown. */
     bool map_active() const { return geomap_view_; }
@@ -313,6 +315,13 @@ class ADSBRxDetailsView : public View {
     // if removed from the recent entries list.
     AircraftRecentEntry entry_{AircraftRecentEntry::invalid_key};
     bool airline_checked{false};
+
+    // Per-aircraft logging: while the Log box is checked, each telemetry update for
+    // this aircraft is appended to its own file (ADSB/Logs/AC_<ICAO>.TXT), after a
+    // one-time header line. Active only while this Details view is open.
+    bool ac_logging_{false};
+    bool ac_header_written_{false};
+    LogFile ac_log_file_{};
     uint8_t map_filter{0};  // 0: all, 1: only this, set by opt_map_list.
     struct PosHistory {
         float lat;
@@ -380,6 +389,12 @@ class ADSBRxDetailsView : public View {
     Button button_see_map{
         {UI_POS_X_CENTER(12) + UI_POS_X(8), UI_POS_Y(8), UI_POS_WIDTH(12), UI_POS_HEIGHT(3)},
         "See on map"};
+
+    Checkbox check_log{
+        {UI_POS_X(0), UI_POS_Y(11)},
+        12,
+        "Log aircraft",
+        true};
 
     MessageHandlerRegistration message_handler_gps{
         Message::ID::GPSPosData,

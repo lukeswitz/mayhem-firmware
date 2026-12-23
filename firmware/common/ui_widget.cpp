@@ -472,6 +472,13 @@ void Labels::set_labels(std::initializer_list<Label> labels) {
     set_dirty();
 }
 
+void Labels::change_label(size_t index, std::string label) {
+    if (index < labels_.size()) {
+        labels_[index].text = label;
+        set_dirty();
+    }
+}
+
 void Labels::paint(Painter& painter) {
     for (auto& label : labels_) {
         painter.draw_string(
@@ -2350,7 +2357,7 @@ void NumberField::getWidgetName(std::string& result) {
     result = "NumberField";
 }
 
-void NumberField::set_value(int32_t new_value, bool trigger_change) {
+void NumberField::set_value(int32_t new_value, bool trigger_change, bool snap_to_step) {
     const int32_t lo = range.first;
     const int32_t hi = range.second;
 
@@ -2366,7 +2373,9 @@ void NumberField::set_value(int32_t new_value, bool trigger_change) {
         return (r < 0) ? (r + m) : r;
     };
 
-    if (can_loop) {
+    if (!snap_to_step) {
+        new_value = clip(new_value, lo, hi);
+    } else if (can_loop) {
         // number of discrete positions
         const int64_t count = (int64_t)(hi - lo) / step + 1;
 
@@ -2701,9 +2710,12 @@ void SymField::set_value(std::string_view value) {
     if (value.length() > value_.length())
         return;
 
-    // Right-align string in field.
-    auto left_padding = value_.length() - value.length();
-    value_ = std::string(static_cast<size_t>(left_padding), '\0') + std::string{value};
+    // Left-align the string in the field, padding the remainder on the right. The only
+    // caller that passes a string is APRS TX (its source/dest callsigns), which must
+    // stay left-aligned. On load the stored value has its trailing pad trimmed, so
+    // right-aligning it turned "DEST" into "  DEST" and produced an invalid frame (#3299).
+    auto right_padding = value_.length() - value.length();
+    value_ = std::string{value} + std::string(static_cast<size_t>(right_padding), '\0');
     ensure_all_symbols();
 }
 

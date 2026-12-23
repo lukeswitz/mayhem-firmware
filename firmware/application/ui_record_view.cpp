@@ -144,6 +144,10 @@ OversampleRate RecordView::get_oversample_rate(uint32_t sample_rate) {
     if (file_type == FileType::WAV)
         return OversampleRate::None;
 
+    // Reduce I/Q recording oversampling; keep Replay's shared policy unchanged.
+    if (sample_rate == 75'000) return OversampleRate::x16;
+    if (sample_rate == 150'000) return OversampleRate::x8;
+
     return ::get_oversample_rate(sample_rate);
 }
 
@@ -224,7 +228,8 @@ void RecordView::start() {
             auto create_error = p->create(
                 base_path.replace_extension(u".WAV"),
                 sampling_rate,
-                to_string_dec_uint(receiver_model.target_frequency()) + "Hz");
+                to_string_dec_uint(receiver_model.target_frequency()) + "Hz",
+                num_channels);
             if (create_error.is_valid()) {
                 handle_error(create_error.value());
             } else {
@@ -311,7 +316,7 @@ void RecordView::update_status_display() {
         // - Audio is 1 int16_t per sample or '2' bytes per sample.
         // - C8 captures 2 (I,Q) int8_t per sample or '2' bytes per sample.
         // - C16 captures 2 (I,Q) int16_t per sample or '4' bytes per sample.
-        const auto bytes_per_sample = file_type == FileType::RawS16 ? 4 : 2;
+        const auto bytes_per_sample = (file_type == FileType::RawS16) ? 4 : (file_type == FileType::WAV ? (2 * num_channels) : 2);
         const uint32_t bytes_per_second = sampling_rate * bytes_per_sample;
         const uint32_t available_seconds = space_info.free / bytes_per_second;
         const uint32_t seconds = available_seconds % 60;

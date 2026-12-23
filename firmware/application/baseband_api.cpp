@@ -42,6 +42,8 @@ using namespace portapack;
 
 namespace baseband {
 
+void run_prepared_image(const uint32_t m4_code, bool enforce_core_sync = true, const portapack::spi_flash::image_tag_t prepared_image_tag = portapack::spi_flash::image_tag_none);
+
 static void send_message(const Message* const message) {
     // If message is only sent by this function via one thread, no need to check if
     // another message is present before setting new message.
@@ -70,7 +72,11 @@ static void send_message(const Message* const message) {
     }
 }
 
-void AMConfig::apply() const {
+void AMConfig::apply(const uint8_t squelch_level) const {
+    apply((AMConfigureMessage::Zoom_waterfall)spectrum_decimation_factor, squelch_level);
+}
+
+void AMConfig::apply(const AMConfigureMessage::Zoom_waterfall spectrum_zoom, const uint8_t squelch_level) const {
     const AMConfigureMessage message{
         taps_6k0_decim_0,             // common FIR filter taps pre-decim_0 to all 6 x AM mod types.(AM-9K, AM-6K, USB, LSB, CW, AMFM-WFAX)
         decim_1,                      // var decim_1 FIR taps filter , variable values , to handle two spectrum decim factor 1 and 2 (zoom) and more APT LPF filtered .
@@ -78,7 +84,8 @@ void AMConfig::apply() const {
         channel,                      // var channel FIR taps filter , variable values, depending selected  AM mode, each one different  (DSB-9K, DSB-6K, USB-3K, LSB-3K,CW,AMFM-WFAX)
         modulation,                   // var parameter . enum class Modulation : int32_t {DSB = 0, SSB = 1, SSB_FM = 2}
         audio_12k_iir_filter_config,  // var parameter , 300 Hz hpf all except Wefax (1.500Hz lpf)
-        spectrum_decimation_factor};  // var parameter , waterfall no zoom : 1 ,for zoom x 2 : 2
+        (size_t)spectrum_zoom,
+        squelch_level};
     send_message(&message);
     audio::set_rate(audio::Rate::Hz_12000);
 }
@@ -97,14 +104,15 @@ void NBFMConfig::apply(const uint8_t squelch_level) const {
     audio::set_rate(audio::Rate::Hz_24000);
 }
 
-void WFMConfig::apply() const {
+void WFMConfig::apply(bool stereo) const {
     const WFMConfigureMessage message{
         decim_0,             // 	Dynamic array 24 taps : taps_200k_decim_0 , 	taps_180k_wfm_decim_0, taps_80k_wfm_decim_0
         decim_1,             // 	Dynamic array 16 taps : taps_200k_decim_1 or 	taps_180k_wfm_decim_1, taps_80k_wfm_decim_1
         taps_64_lp_156_198,  // Fixed channel audio filter 15khz
         75000,
         audio_48k_hpf_30hz_config,
-        audio_48k_deemph_2122_6_config};
+        audio_48k_deemph_2122_6_config,
+        stereo};
     send_message(&message);
     audio::set_rate(audio::Rate::Hz_48000);
 }
@@ -146,16 +154,19 @@ void kill_tone() {
     send_message(&message);
 }
 
-void set_sstv_data(const uint8_t vis_code, const uint32_t pixel_duration) {
+void set_sstv_data(const uint8_t vis_code, const uint32_t pixel_duration, const uint8_t modulation, const uint32_t deviation_hz) {
     const SSTVConfigureMessage message{
         vis_code,
-        pixel_duration};
+        pixel_duration,
+        modulation,
+        deviation_hz};
     send_message(&message);
 }
 
-void set_sstvrx_data(const uint8_t code) {
+void set_sstvrx_data(const uint8_t code, const uint8_t modulation) {
     const SSTVRXConfigureMessage message{
-        code};
+        code,
+        modulation};
     send_message(&message);
 }
 
@@ -249,7 +260,8 @@ void set_audiotx_config(
     const bool am_enabled,
     const bool dsb_enabled,
     const bool usb_enabled,
-    const bool lsb_enabled) {
+    const bool lsb_enabled,
+    uint8_t channels) {
     const AudioTXConfigMessage message{
         divider,
         deviation_hz,
@@ -261,7 +273,8 @@ void set_audiotx_config(
         am_enabled,
         dsb_enabled,
         usb_enabled,
-        lsb_enabled};
+        lsb_enabled,
+        channels};
     send_message(&message);
 }
 
@@ -344,6 +357,11 @@ void set_audio_ddc_frequency(int32_t frequency) {
     send_message(&message);
 }
 
+void reset_wfm_rds(uint32_t generation) {
+    const WFMRdsResetMessage message{generation};
+    send_message(&message);
+}
+
 void set_time_sink(
     const size_t sampling_rate,
     const size_t trigger) {
@@ -399,8 +417,8 @@ void set_subghzd_config(uint8_t modulation = 0, uint32_t sampling_rate = 0) {
     send_message(&message);
 }
 
-void set_moreserx_config(uint8_t mode) {
-    const MorseRXConfigureMessage message{mode};
+void set_moreserx_config(uint8_t mode, bool sidetone_enabled, uint16_t sidetone_freq) {
+    const MorseRXConfigureMessage message{mode, sidetone_enabled, sidetone_freq};
     send_message(&message);
 }
 
@@ -464,7 +482,25 @@ void set_hunter_config(uint32_t threshold, uint32_t hangtime_ms, bool start) {
     send_message(&message);
 }
 
+void set_wmbus_config(uint8_t mode) {
+    WMBusPacketMessage message;
+    message.length = mode;  // hacky? yes. ugly? yes. practical? YES (don't waste another message type on it..)
+    send_message(&message);
+}
+
 static bool baseband_image_running = false;
+static bool rx_fs4_supported = false;
+
+bool supports_rx_fs4() {
+    return baseband_image_running && rx_fs4_supported;
+}
+
+void set_rx_fs4_direction(RxFs4Direction direction) {
+    if (supports_rx_fs4()) {
+        const RxFs4ConfigMessage message{direction};
+        send_message(&message);
+    }
+}
 
 bool is_image_running() {
     return baseband_image_running;
@@ -478,7 +514,14 @@ void run_image(const spi_flash::image_tag_t image_tag, bool enforce_core_sync) {
     creg::m4txevent::clear();
     shared_memory.clear_baseband_ready();
 
-    m4_init(image_tag, memory::map::m4_code, false);
+    rx_fs4_supported = image_tag == spi_flash::image_tag_am_audio ||
+                       image_tag == spi_flash::image_tag_nfm_audio ||
+                       image_tag == spi_flash::image_tag_wfm_audio ||
+                       image_tag == spi_flash::image_tag_capture;
+    if (!m4_init(image_tag, memory::map::m4_code, false)) {
+        m4_restore_bundled();
+        m4_init_prepared(portapack::memory::map::m4_code.base(), false);
+    }
     baseband_image_running = true;
 
     creg::m4txevent::enable();
@@ -494,7 +537,8 @@ void run_image(const spi_flash::image_tag_t image_tag, bool enforce_core_sync) {
     }
 }
 
-void run_prepared_image(const uint32_t m4_code, bool enforce_core_sync) {
+void run_prepared_image(const uint32_t m4_code, bool enforce_core_sync, const spi_flash::image_tag_t prepared_image_tag) {
+    rx_fs4_supported = false;
     if (baseband_image_running) {
         chDbgPanic("BBRunning");
     }
@@ -503,6 +547,8 @@ void run_prepared_image(const uint32_t m4_code, bool enforce_core_sync) {
     shared_memory.clear_baseband_ready();
 
     m4_init_prepared(m4_code, false);
+    // Only explicitly identified Capture images support application FS4 control.
+    rx_fs4_supported = prepared_image_tag == spi_flash::image_tag_capture;
     baseband_image_running = true;
 
     creg::m4txevent::enable();
@@ -519,6 +565,7 @@ void run_prepared_image(const uint32_t m4_code, bool enforce_core_sync) {
 }
 
 void shutdown() {
+    rx_fs4_supported = false;
     if (!baseband_image_running) {
         return;
     }
@@ -531,11 +578,15 @@ void shutdown() {
     shared_memory.application_queue.reset();
     // Allow time for the shutdown message to be processed and for the baseband
     // core to stop before starting another image. Otherwise, the M4 may still be
-    // running and cause a crash when the next image is started.
-#ifdef PRALINE
+    // running and cause a crash when the next image is started. A processor whose
+    // destructor joins a worker thread holds the M4 for as long as that thread's
+    // current pass takes, so the wait applies to every target, not only Praline.
     chThdSleepMilliseconds(20);
-#endif
     baseband_image_running = false;
+}
+
+void set_spec_an_config(const SpecAnConfigMessage& message) {
+    send_message(&message);
 }
 
 void spectrum_streaming_start() {
@@ -577,6 +628,12 @@ void replay_stop() {
 
 void request_beep(RequestSignalMessage::Signal beep_type) {
     RequestSignalMessage message{beep_type};
+    send_message(&message);
+}
+
+void request_wspr_restart(uint16_t request_id) {
+    static WSPRRestartMessage message;
+    message.request_id = request_id;
     send_message(&message);
 }
 

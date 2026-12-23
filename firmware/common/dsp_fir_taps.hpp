@@ -77,6 +77,8 @@ constexpr fir_taps_real<16> taps_audio_wide_halfband_0{
  * contiguous 256-sample FFT frame is being collected:
  *   384kHz -> 192kHz (Zoom x1)
  *   192kHz ->  96kHz (additional stage for Zoom x2)
+ *    96kHz ->  48kHz (additional stage for Zoom x3)
+ *    96kHz ->  48kHz -> 24kHz (after the direct /4 stage for Zoom x4)
  */
 constexpr fir_taps_real<63> taps_audio_spectrum_halfband{
     .low_frequency_normalized = -0.23f,
@@ -146,6 +148,49 @@ constexpr fir_taps_real<63> taps_audio_spectrum_halfband{
         37,
         0,
         -16,
+    }},
+};
+
+/* Direct 384kHz -> 96kHz spectrum decimator for AM Zoom x4.
+ * Equiripple low-pass: passband edge 25.92kHz, stopband edge 70.08kHz.
+ */
+constexpr fir_taps_real<32> taps_audio_spectrum_decim_4{
+    .low_frequency_normalized = -25920.0f / 384000.0f,
+    .high_frequency_normalized = 25920.0f / 384000.0f,
+    .transition_normalized = 44160.0f / 384000.0f,
+    .taps = {{
+        -26,
+        -62,
+        -79,
+        -24,
+        126,
+        312,
+        377,
+        154,
+        -389,
+        -1020,
+        -1263,
+        -616,
+        1137,
+        3685,
+        6234,
+        7829,
+        7829,
+        6234,
+        3685,
+        1137,
+        -616,
+        -1263,
+        -1020,
+        -389,
+        154,
+        377,
+        312,
+        126,
+        -24,
+        -79,
+        -62,
+        -26,
     }},
 };
 
@@ -974,6 +1019,96 @@ constexpr fir_taps_complex<64> taps_2k8_usb_channel{
         {-41, -45},
         {15, -145},
         {0, 0},
+    }},
+};
+
+// WSPR RX USB channel //////////////////////////////////////////////
+//
+// Complex USB filter for the WSPR RX frontend, applied at 24 kHz after the
+// real 11k0 channel filter and before demodulate::SSB (real-part extraction).
+// It makes the decoder path sideband-selective: the LSB image of a signal at
+// -f is rejected instead of being folded onto +f by Re{}.
+//
+// Filter design:
+//   fs = 24000, N = 64, real prototype low-pass fc = (1500+1800)/2 = 1650 Hz,
+//   Hamming window, shifted by +1500 Hz -> complex passband 0..3000 Hz,
+//   transition 300 Hz; taps normalized to passband gain 1.0 in Q16
+//   (passband |H| = 65532/65536 = -0.001 dB), quantized to int16.
+// Measured response (DFT of these exact int16 taps):
+//   1400/1500/1600 Hz: 0.00 dB; image band -1400/-1500/-1600 Hz:
+//   -60.8 / -67.5 / -55.9 dB; +3000 Hz: -3.0 dB, +3300 Hz: -10.6 dB,
+//   +4000 Hz: -60.4 dB. The lower (negative) transition is wider: -500 Hz is
+//   -20 dB and -1000 Hz is -61 dB; the WSPR LSB image (-1400..-1600) is in
+//   the deep stopband. Peak tap 8770 (< 32767).
+constexpr fir_taps_complex<64> taps_wspr_usb_24k{
+    .low_frequency_normalized = 0,
+    .high_frequency_normalized = 3000.0f / 24000.0f,
+    .transition_normalized = 300.0f / 24000.0f,
+    .taps = {{
+        {45, 9},
+        {27, 18},
+        {6, 9},
+        {-4, -18},
+        {11, -55},
+        {54, -80},
+        {109, -73},
+        {144, -29},
+        {127, 25},
+        {57, 38},
+        {-21, -32},
+        {-35, -178},
+        {65, -329},
+        {258, -386},
+        {437, -292},
+        {469, -93},
+        {292, 58},
+        {-14, -9},
+        {-241, -360},
+        {-173, -869},
+        {250, -1256},
+        {837, -1253},
+        {1212, -810},
+        {1028, -205},
+        {235, 47},
+        {-793, -530},
+        {-1363, -2039},
+        {-804, -4043},
+        {1129, -5677},
+        {4033, -6035},
+        {6947, -4642},
+        {8770, -1744},
+        {8770, 1744},
+        {6947, 4642},
+        {4033, 6035},
+        {1129, 5677},
+        {-804, 4043},
+        {-1363, 2039},
+        {-793, 530},
+        {235, -47},
+        {1028, 205},
+        {1212, 810},
+        {837, 1253},
+        {250, 1256},
+        {-173, 869},
+        {-241, 360},
+        {-14, 9},
+        {292, -58},
+        {469, 93},
+        {437, 292},
+        {258, 386},
+        {65, 329},
+        {-35, 178},
+        {-21, 32},
+        {57, -38},
+        {127, -25},
+        {144, 29},
+        {109, 73},
+        {54, 80},
+        {11, 55},
+        {-4, 18},
+        {6, -9},
+        {27, -18},
+        {45, -9},
     }},
 };
 

@@ -43,7 +43,6 @@ extern "C" {
 #include "spi_arbiter.hpp"
 
 #include "hackrf_hal.hpp"
-#include "hackrf_gpio.hpp"
 using namespace hackrf::one;
 
 #include "cpld_update.hpp"
@@ -105,8 +104,8 @@ static constexpr SPIConfig ssp_config_max283x = {
 
 static constexpr SPIConfig ssp_config_max5864 = {
     .end_cb = NULL,
-    .ssport = gpio_max5864_select.port(),
-    .sspad = gpio_max5864_select.pad(),
+    .ssport = map_max5864_select.gpio_port,
+    .sspad = map_max5864_select.gpio_pad,
     .cr0 =
         CR0_CLOCKRATE(ssp_scr(ssp1_pclk_f, ssp1_cpsr, max5864_spi_f)) | CR0_FRFSPI | CR0_DSS8BIT,
     .cpsr = ssp1_cpsr,
@@ -148,6 +147,7 @@ static int_fast8_t cached_vga_gain = 0;
  * (0b00 none / 0b11 up / 0b01 down). The baseband filter width depends on it,
  * so ReceiverModel reads it back through get_quarter_shift(). */
 static uint8_t cached_quarter_shift = 0;
+static bool rx_aa_override_active = false;
 #endif
 
 void init() {
@@ -285,7 +285,19 @@ void set_direction(const rf::Direction new_direction) {
         led_tx.setActive();
 }
 
+static bool fast_retune = false;
+
+void set_fast_retune(const bool enabled) {
+    fast_retune = enabled;
+}
+
 bool set_tuning_frequency(const rf::Frequency frequency) {
+#ifdef PRALINE
+    return set_tuning_frequency(frequency, false);
+}
+
+bool set_tuning_frequency(const rf::Frequency frequency, const bool disable_afe_quarter_shift) {
+#endif
     rf::Frequency final_frequency = frequency;
     // if converter feature is enabled
     if (portapack::persistent_memory::config_converter()) {
@@ -318,7 +330,8 @@ bool set_tuning_frequency(const rf::Frequency frequency) {
                               << portapack::clock_manager.get_resampling_n();
     const auto tuning_config = tuning::config::create(
         final_frequency,
-        afe_rate,
+        // Zero only the planner input: real clocks and decimation stay intact.
+        (direction == rf::Direction::Receive && disable_afe_quarter_shift) ? 0 : afe_rate,
         direction == rf::Direction::Transmit);
 #else
     const auto tuning_config = tuning::config::create(final_frequency);
@@ -331,8 +344,9 @@ bool set_tuning_frequency(const rf::Frequency frequency) {
             first_if.set_frequency(tuning_config.first_lo_frequency);
             first_if.enable();
 #ifdef PRALINE
-            first_if.flush();            // Force register write with reference clock present
-            chThdSleepMilliseconds(10);  // Allow PLL to settle
+            first_if.flush();  // Force register write with reference clock present
+            if (!fast_retune)
+                chThdSleepMilliseconds(10);  // Allow PLL to settle
 #endif
         }
 
@@ -405,8 +419,21 @@ void set_tx_gain(const int_fast8_t db) {
 }
 
 void set_baseband_filter_bandwidth_rx(const uint32_t bandwidth_minimum) {
+#ifdef PRALINE
+    set_baseband_filter_bandwidth_rx(bandwidth_minimum, rx_afe::NarrowbandPolicy::Auto);
+#else
     second_if->set_lpf_rf_bandwidth_rx(bandwidth_minimum);
+#endif
 }
+
+#ifdef PRALINE
+void set_baseband_filter_bandwidth_rx(const uint32_t bandwidth_minimum, rx_afe::NarrowbandPolicy policy) {
+    if (direction != rf::Direction::Receive)
+        policy = rx_afe::NarrowbandPolicy::Auto;
+    rx_aa_override_active = policy != rx_afe::NarrowbandPolicy::Auto;
+    second_if_max2831.set_lpf_rf_bandwidth_rx(bandwidth_minimum, policy);
+}
+#endif
 
 void set_baseband_filter_bandwidth_tx(const uint32_t bandwidth_minimum) {
     second_if->set_lpf_rf_bandwidth_tx(bandwidth_minimum);
@@ -447,6 +474,12 @@ void set_rx_max283x_iq_phase_calibration(const size_t v) {
 }
 
 void disable() {
+#ifdef PRALINE
+    if (rx_aa_override_active) {
+        gpio_control::aa_en.setInactive();
+        rx_aa_override_active = false;
+    }
+#endif
     if (direction == rf::Direction::Transmit && baseband::is_image_running()) {
         static constexpr uint32_t radio_tx_drain_timeout_ms = 100;
         shared_memory.radio_tx_drain = 1;  // Request drain of the current DMA queue.

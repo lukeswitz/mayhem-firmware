@@ -26,7 +26,6 @@
 #include "portapack_persistent_memory.hpp"
 
 #include "hackrf_hal.hpp"
-#include "hackrf_gpio.hpp"
 using namespace hackrf::one;
 #include "jtag_target_gpio.hpp"
 
@@ -64,6 +63,7 @@ extern "C" {
 
 #ifdef PRALINE
 #include "fpga_bridge.h"
+#include "memory_map.hpp"
 #endif
 }
 
@@ -72,7 +72,7 @@ namespace portapack {
 const char* init_error = nullptr;
 
 portapack::IO io{
-    portapack::gpio_dir,
+    portapack_dir,
     portapack::gpio_lcd_rdx,
     portapack::gpio_io_stbx,
     portapack::gpio_addr,
@@ -211,10 +211,10 @@ static PortaPackModel portapack_model() {
 
     if (!model.is_valid()) {
         jtag::GPIOTarget target{
-            portapack::gpio_cpld_tck,
-            portapack::gpio_cpld_tms,
-            portapack::gpio_cpld_tdi,
-            portapack::gpio_cpld_tdo};
+            cpld_tck,
+            portapack_cpld_tms,
+            cpld_tdi,
+            portapack_cpld_tdo};
         jtag::JTAG jtag{target};
         portapack::cpld::CPLD cpld{jtag};
 
@@ -641,7 +641,14 @@ init_status_t init() {
     // This function returns LD_SUCCESS (0) if the FPGA confirms the bitstream
     // Call fpga_bridge_init and continue boot regardless of result
     // (Watchdog was resetting device when we halted with while(1))
-    int load_result = fpga_bridge_init(&shared_memory.bb_data.data[0]);
+    /* The decompressor needs about 8 KiB of scratch, more than the shared
+     * memory region can lend it. m4_code is free at this point, since no
+     * baseband image is loaded until an app asks for one, and it is the only
+     * block that size.
+     */
+    static_assert(portapack::memory::map::m4_code.size() >= FPGA_BRIDGE_SCRATCH_SIZE,
+                  "m4_code is too small for the FPGA bitstream scratch buffer");
+    int load_result = fpga_bridge_init(reinterpret_cast<uint8_t*>(portapack::memory::map::m4_code.base()));
     (void)load_result;  // Ignore result for now, just let boot continue
 
     /* RELEASE FPGA RESET */

@@ -2,7 +2,7 @@
  * Copyright (C) 2015 Jared Boone, ShareBrained Technology, Inc.
  * Copyright (C) 2016 Furrtek
  * Copyright (C) 2024 u-foka
- * copyleft 2024 zxkmm
+ * Copyright (C) 2024 zxkmm
  *
  * This file is part of PortaPack.
  *
@@ -26,6 +26,7 @@
 
 #include "event_m0.hpp"
 #include "portapack_persistent_memory.hpp"
+#include "lcd_tuning_file.hpp"
 #include "portapack_shared_memory.hpp"
 #include "portapack.hpp"
 
@@ -63,6 +64,21 @@
 #include "capture_app.hpp"
 #include "pocsag_app.hpp"
 
+#if FLASH_TIER >= 1
+// These are for portarf
+#include "external/adsbrx/ui_adsb_rx.hpp"
+#include "external/aprs_rx/ui_aprs_rx.hpp"
+#include "external/ais_rx/ais_app.hpp"
+#include "external/odid_rx/odid_app.hpp"
+#include "external/flippertx/ui_flippertx.hpp"
+#endif
+
+#if FLASH_TIER >= 2
+// For hackrf PRO
+#include "external/analogtv/analog_tv_app.hpp"
+#include "external/protoview/ui_protoview.hpp"
+#endif
+
 #include "core_control.hpp"
 #include "file.hpp"
 #include "file_reader.hpp"
@@ -77,6 +93,7 @@
 
 using portapack::receiver_model;
 using portapack::transmitter_model;
+
 namespace pmem = portapack::persistent_memory;
 
 namespace ui {
@@ -96,6 +113,16 @@ const NavigationView::AppList NavigationView::appList = {
     {nullptr, "Settings", HOME, Color::cyan(), &bitmap_icon_setup, new ViewFactory<SettingsMenuView>()},
     /* RX ********************************************************************/
     {"audio", "Audio", RX, Color::green(), &bitmap_icon_speaker, new ViewFactory<AnalogAudioView>()},
+#if FLASH_TIER >= 1
+    {"adsbrx", "ADS-B", RX, Color::green(), &bitmap_icon_adsb, new ViewFactory<ui::external_app::adsbrx::ADSBRxView>()},
+    {"aprsrx", "APRS", RX, Color::green(), &bitmap_icon_aprs, new ViewFactory<ui::external_app::aprs_rx::APRSRXView>()},
+    {"aisrx", "AIS", RX, Color::green(), &bitmap_icon_ais, new ViewFactory<ui::external_app::ais_rx::AISAppView>()},
+    {"odidrx", "Drone RID", RX, Color::yellow(), &bitmap_icon_drone, new ViewFactory<ui::external_app::odid_rx::ODIDAppView>()},
+#endif
+#if FLASH_TIER >= 2
+    {"analogtv", "Analog TV", RX, Color::yellow(), &bitmap_icon_sstv, new ViewFactory<ui::external_app::analogtv::AnalogTvView>()},
+    {"protoview", "ProtoView", RX, Color::yellow(), &bitmap_icon_remote, new ViewFactory<ui::external_app::protoview::ProtoView>()},
+#endif
     {"blerx", "BLE Rx", RX, Color::green(), &bitmap_icon_btle, new ViewFactory<BLERxView>()},
     {"pocsag", "POCSAG", RX, Color::green(), &bitmap_icon_pocsag, new ViewFactory<POCSAGAppView>()},
     {"radiosonde", "Radiosnde", RX, Color::green(), &bitmap_icon_sonde, new ViewFactory<SondeView>()},
@@ -107,6 +134,12 @@ const NavigationView::AppList NavigationView::appList = {
     {"ooktx", "OOK", TX, ui::Color::yellow(), &bitmap_icon_remote, new ViewFactory<EncodersView>()},
     {"rdstx", "RDS", TX, ui::Color::green(), &bitmap_icon_rds, new ViewFactory<RDSView>()},
     {"touchtune", "TouchTune", TX, ui::Color::green(), &bitmap_icon_touchtunes, new ViewFactory<TouchTunesView>()},
+#if FLASH_TIER >= 1
+    {"flippertx", "FlipperTx", TX, Color::yellow(), &bitmap_icon_remote, new ViewFactory<ui::external_app::flippertx::FlipperTxView>()},
+#endif
+#if FLASH_TIER >= 2
+
+#endif
     /* TRX ********************************************************************/
     {"microphone", "Mic", TRX, Color::green(), &bitmap_icon_microphone, new ViewFactory<MicTXView>()},
     /* UTILITIES *************************************************************/
@@ -226,15 +259,12 @@ void NavigationView::launch_search_entry(ViewFactoryBase* factory, std::string c
 
     // External/standalone: AppInfoConsole doesn't record which kind it is, so
     // try both extensions the way handle_autostart() does.
-    std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> conv;
-
-    std::string appwithpath = "/" + apps_dir.string() + "/" + call_name + ".ppma";
-    std::filesystem::path pth = conv.from_bytes(appwithpath.c_str());
-    if (ExternalItemsMenuLoader::run_external_app(*this, pth))
+    if (ExternalItemsMenuLoader::run_external_app(*this, call_name))
         return;
 
-    appwithpath = "/" + apps_dir.string() + "/" + call_name + ".ppmp";
-    pth = conv.from_bytes(appwithpath.c_str());
+    std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> conv;
+    std::string appwithpath = "/" + apps_dir.string() + "/" + call_name + ".ppmp";
+    std::filesystem::path pth = conv.from_bytes(appwithpath.c_str());
     if (ExternalItemsMenuLoader::run_standalone_app(*this, pth))
         return;
 
@@ -299,9 +329,12 @@ SystemStatusView::SystemStatusView(
 
     ui::load_blacklist();
 
+    // The display starts before the SD card, so panel type and tuning are applied again here.
+    const bool lcd_ips_before = pmem::config_lcd_ips();
     if (pmem::should_use_sdcard_for_pmem()) {
         pmem::load_persistent_settings_from_file();
     }
+    lcd_tuning_file::apply(pmem::config_lcd_ips() != lcd_ips_before);
 
     // configure CLKOUT per pmem setting
     portapack::clock_manager.enable_clock_output(pmem::clkout_enabled());
@@ -465,9 +498,21 @@ void SystemStatusView::refresh() {
 
     status_icons.update_layout();
 
-    // Clock status
-    bool external_clk = portapack::clock_manager.get_reference().source == ClockManager::ReferenceSource::External;
-    button_clock_status.set_bitmap(external_clk ? &bitmap_icon_clk_ext : &bitmap_icon_clk_int);
+    // Clock status: distinct icon per reference source (issue #3260):
+    // external SMA/TCXO input, PortaPack onboard TCXO, or HackRF onboard crystal.
+    const Bitmap* clk_bitmap;
+    switch (portapack::clock_manager.get_reference().source) {
+        case ClockManager::ReferenceSource::External:
+            clk_bitmap = &bitmap_icon_clk_ext;
+            break;
+        case ClockManager::ReferenceSource::PortaPack:
+            clk_bitmap = &bitmap_icon_clk_pp;
+            break;
+        default:  // Xtal: HackRF onboard crystal
+            clk_bitmap = &bitmap_icon_clk_int;
+            break;
+    }
+    button_clock_status.set_bitmap(clk_bitmap);
     button_clock_status.set_foreground(pmem::clkout_enabled() ? *Theme::getInstance()->status_active : Theme::getInstance()->fg_light->foreground);
 
     // Antenna DC Bias
@@ -826,17 +871,15 @@ void NavigationView::handle_autostart() {
         if (!started) {
             // ppma
 
-            std::string appwithpath = "/" + apps_dir.string() + "/" + autostart_app + ".ppma";
-            std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> conv;
-            std::filesystem::path pth = conv.from_bytes(appwithpath.c_str());
-            if (ui::ExternalItemsMenuLoader::run_external_app(*this, pth)) {
+            if (ui::ExternalItemsMenuLoader::run_external_app(*this, autostart_app)) {
                 started = true;
             }
 
             if (!started) {
                 // ppmp / standalone
-                appwithpath = "/" + apps_dir.string() + "/" + autostart_app + ".ppmp";
-                pth = conv.from_bytes(appwithpath.c_str());
+                std::string appwithpath = "/" + apps_dir.string() + "/" + autostart_app + ".ppmp";
+                std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> conv;
+                std::filesystem::path pth = conv.from_bytes(appwithpath.c_str());
                 if (ui::ExternalItemsMenuLoader::run_standalone_app(*this, pth)) {
                     started = true;
                 }
