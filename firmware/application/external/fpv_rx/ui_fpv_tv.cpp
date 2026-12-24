@@ -79,23 +79,26 @@ void TVView::on_adjust_xcorr(uint8_t xcorr) {
     x_correction = xcorr;
 }
 
-void TVView::on_channel_spectrum(
-    const ChannelSpectrum& spectrum) {
+void TVView::on_video_line(const FpvLine& line) {
     // The baseband decoder ships one sync-aligned, contrast-mapped video line
-    // per callback, tagged with its target screen row in channel_filter_low_frequency.
+    // per callback, tagged with its target screen row.
     const auto r = screen_rect();
-    const int y = spectrum.channel_filter_low_frequency;
+    const int y = line.row;
     if (y < 0 || y >= r.height())
         return;
 
     int w = r.width();
-    if (w > 240)
-        w = 240;
+    if (w > video_width)
+        w = video_width;
 
-    ui::Color line_buffer[240];
-    for (int px = 0; px < w; px++) {
-        const uint8_t d = spectrum.db[px];
-        line_buffer[px] = ui::Color(d, d, d);
+    ui::Color line_buffer[video_width];
+    int px = 0;
+    int phase = 0;
+    for (int i = 0; i < line.width; i++) {
+        const uint8_t d = line.px[i];
+        const ui::Color color{d, d, d};
+        for (phase += video_width; phase >= line.width; phase -= line.width)
+            line_buffer[px++] = color;
     }
 
     display.render_line({r.left(), (Coord)(r.top() + y)}, w, line_buffer);
@@ -232,9 +235,8 @@ void TVWidget::paint(Painter& painter) {
     (void)painter;
 }
 
-void TVWidget::on_channel_spectrum(const ChannelSpectrum& spectrum) {
-    tv_view.on_channel_spectrum(spectrum);
-    sampling_rate = spectrum.sampling_rate;
+void TVWidget::on_video_line(const FpvLine& line) {
+    tv_view.on_video_line(line);
 
     (void)stats_div;
 }

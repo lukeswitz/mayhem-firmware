@@ -30,6 +30,7 @@
 #include "event_m0.hpp"
 
 #include "message.hpp"
+#include "fpv_line.hpp"
 
 #include <cstdint>
 #include <cstddef>
@@ -66,7 +67,7 @@ class TVView : public Widget {
     void on_hide() override;
 
     void paint(Painter& painter) override;
-    void on_channel_spectrum(const ChannelSpectrum& spectrum);
+    void on_video_line(const FpvLine& line);
     void on_adjust_xcorr(uint8_t xcorr);
     // 256 samples from current callback + 128 overlap from the previous callback
     uint8_t window_buffer[384]{0};
@@ -75,6 +76,8 @@ class TVView : public Widget {
     uint8_t x_correction = 0;
 
    private:
+    static constexpr int video_width = 240;
+
     void clear();
 };
 
@@ -161,13 +164,12 @@ class TVWidget : public View {
 
     TVView tv_view{};
 
-    ChannelSpectrumFIFO* channel_fifo{nullptr};
+    FpvLineFIFO* channel_fifo{nullptr};
     AudioSpectrum* audio_spectrum_data{nullptr};
     bool audio_spectrum_update{false};
 
     std::unique_ptr<TimeScopeView> audio_spectrum_view{};
 
-    int sampling_rate{0};
     int32_t cursor_position{0};
     ui::Rect tv_normal_rect{};
     ui::Rect tv_reduced_rect{};
@@ -176,7 +178,7 @@ class TVWidget : public View {
         Message::ID::ChannelSpectrumConfig,
         [this](const Message* const p) {
             const auto message = *reinterpret_cast<const ChannelSpectrumConfigMessage*>(p);
-            this->channel_fifo = message.fifo;
+            this->channel_fifo = reinterpret_cast<FpvLineFIFO*>(message.fifo);
         }};
     MessageHandlerRegistration message_handler_audio_spectrum{
         Message::ID::AudioSpectrum,
@@ -189,9 +191,9 @@ class TVWidget : public View {
         Message::ID::DisplayFrameSync,
         [this](const Message* const) {
             if (this->channel_fifo) {
-                ChannelSpectrum channel_spectrum;
-                while (channel_fifo->out(channel_spectrum)) {
-                    this->on_channel_spectrum(channel_spectrum);
+                FpvLine line;
+                while (channel_fifo->out(line)) {
+                    this->on_video_line(line);
                 }
             }
             if (this->audio_spectrum_update) {
@@ -200,7 +202,7 @@ class TVWidget : public View {
             }
         }};
 
-    void on_channel_spectrum(const ChannelSpectrum& spectrum);
+    void on_video_line(const FpvLine& line);
     void on_audio_spectrum();
 };
 

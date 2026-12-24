@@ -33,6 +33,7 @@
 
 #include <hal.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <memory>
@@ -96,19 +97,16 @@ static volatile uint32_t* const scb_demcr = reinterpret_cast<uint32_t*>(0xE000ED
 void FpvRxProcessor::emit_line(int row) {
     if (!streaming || fifo.is_full())
         return;
-    ChannelSpectrum spec;
-    spec.sampling_rate = baseband_fs;
-    spec.channel_filter_low_frequency = row;
-    spec.channel_filter_high_frequency = (int32_t)peak_permille;
-    spec.channel_filter_transition = (int32_t)field_count;
-    for (int i = 0; i < video_width; i++)
-        spec.db[i] = line_buf[i];
-    fifo.in(spec);
+    line.row = (int16_t)row;
+    line.width = (uint16_t)cfg_video_w;
+    line.levels = peak_permille;
+    line.field_count = field_count;
+    fifo.in(line);
 }
 
 // One decimated luma sample -> sync-width line FSM. A sync is a low run: a short
 // run (~hsync) starts a line; a long run (> field_w) is vertical sync -> top of
-// frame. Active video is mapped black..white -> 0..255 with zero-order-hold fill.
+// frame. Active video is mapped black..white -> 0..255, one byte per sample.
 void FpvRxProcessor::process_sample(int32_t s) {
     int32_t wr = lvl_white - lvl_black;
     if (wr < 1)
@@ -116,14 +114,8 @@ void FpvRxProcessor::process_sample(int32_t s) {
 
     if (capturing) {
         if (line_pos >= 0) {
-            int px0 = (line_pos * video_width) / cfg_video_w;
-            int px1 = ((line_pos + 1) * video_width) / cfg_video_w;
-            if (px0 < 0) px0 = 0;
-            if (px1 > video_width) px1 = video_width;
             int32_t bw = ((s - lvl_black) * 255) / wr;
-            const uint8_t val = (uint8_t)(bw < 0 ? 0 : (bw > 255 ? 255 : bw));
-            for (int p = px0; p < px1; p++)
-                line_buf[p] = val;
+            line.px[line_pos] = (uint8_t)(bw < 0 ? 0 : (bw > 255 ? 255 : bw));
         }
         line_pos++;
         if (line_pos >= cfg_video_w) {
@@ -178,7 +170,7 @@ void FpvRxProcessor::apply_cfg(int idx, int val) {
             cfg_field_w = val;
             break;
         case 6:
-            cfg_video_w = val;
+            cfg_video_w = std::clamp<int>(val, 1, FpvLine::max_width);
             break;
         case 7:
             cfg_backporch_w = val;
@@ -368,7 +360,7 @@ void FpvRxProcessor::on_message(const Message* const message) {
 void FpvRxProcessor::on_spectrum_streaming(const SpectrumStreamingConfigMessage& message) {
     if (message.mode == SpectrumStreamingConfigMessage::Mode::Running) {
         streaming = true;
-        ChannelSpectrumConfigMessage config{&fifo};
+        ChannelSpectrumConfigMessage config{reinterpret_cast<ChannelSpectrumFIFO*>(&fifo)};
         shared_memory.application_queue.push(config);
     } else {
         streaming = false;

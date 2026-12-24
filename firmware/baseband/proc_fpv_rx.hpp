@@ -37,6 +37,7 @@
 #include "rssi_thread.hpp"
 
 #include "dsp_types.hpp"
+#include "fpv_line.hpp"
 #include "message.hpp"
 
 #include <array>
@@ -52,7 +53,6 @@ class FpvRxProcessor : public BasebandProcessor {
     static constexpr int DECIM = 5;                  // -> fsm_fs = 2 MHz
     static constexpr size_t fsm_fs = baseband_fs / DECIM;
 
-    static constexpr int video_width = 240;
     static constexpr int video_height = 240;
     static constexpr int vsync_debounce = 180;
     static constexpr int hsync_w = (int)(4.7e-6 * fsm_fs);
@@ -83,7 +83,7 @@ class FpvRxProcessor : public BasebandProcessor {
     int32_t lvl_white{1};
     int32_t lvl_sync_th{0};
 
-    uint8_t line_buf[video_width]{};
+    FpvLine line{};
 
     // BURST CAPTURE: 24576 c8 samples ~= 2.46 ms ~= 38 NTSC lines (48 KB).
     static constexpr size_t burst_samples = 24576;
@@ -92,8 +92,8 @@ class FpvRxProcessor : public BasebandProcessor {
 
     // Decoded lines -> M0 painter.
     static constexpr size_t fifo_k = 6;  // 64 slots
-    ChannelSpectrum fifo_data[1 << fifo_k]{};
-    ChannelSpectrumFIFO fifo{fifo_data, fifo_k};
+    FpvLine fifo_data[1 << fifo_k]{};
+    FpvLineFIFO fifo{fifo_data, fifo_k};
 
     bool configured{false};
     bool streaming{false};
